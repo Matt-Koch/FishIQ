@@ -70,7 +70,9 @@ enum CatchWaterbodySearchService {
         var items = [
             URLQueryItem(name: "where", value: whereClause),
             URLQueryItem(name: "resultRecordCount", value: String(limit)),
-            URLQueryItem(name: "orderByFields", value: "gnisidlabel ASC")
+            URLQueryItem(name: "orderByFields", value: "gnisidlabel ASC"),
+            // Only a pin location is needed, so a simplified outline is enough.
+            URLQueryItem(name: "maxAllowableOffset", value: "0.0001")
         ]
 
         if let location {
@@ -94,7 +96,7 @@ enum CatchWaterbodySearchService {
                 let id = feature.attributes.id3dhp,
                 let name = feature.attributes.gnisidlabel,
                 !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                let coordinate = USGSWaterbodyAPI.meanCoordinate(of: feature.outerBoundary)
+                let coordinate = USGSWaterbodyAPI.pinCoordinate(for: feature)
             else { return nil }
 
             return CatchWaterbodySuggestion(

@@ -2,8 +2,8 @@ import Foundation
 import CoreLocation
 
 /// Shared access to the nationwide USGS 3D Hydrography Program (3DHP)
-/// waterbody layer. Used by the Lakes map (`USGSWaterbodyService`) and the
-/// catch-log lake search (`CatchWaterbodySearchService`).
+/// waterbody layer. Used by the Lakes map (`USGSWaterbodyService`), the
+/// catch-log lake search (`CatchWaterbodySearchService`) and the lake card.
 enum USGSWaterbodyAPI {
     static let endpoint = URL(
         string: "https://3dhp.nationalmap.gov/arcgis/rest/services/usgs_3dhp_all/MapServer/60/query"
@@ -14,70 +14,10 @@ enum USGSWaterbodyAPI {
     // ocean polygons appearing as thousands of separate lakes.
     static let greatLakesClause = "(featuretype = 4 AND gnisidlabel IN ('Lake Superior','Lake Michigan','Lake Huron','Lake Erie','Lake Ontario'))"
 
-    /// Runs a query against the waterbody layer. The fields, output
-    /// projection and format every caller needs are added here; pass only
-    /// the query-specific items (where clause, geometry filter, sorting, limit).
-    static func query(
-        _ queryItems: [URLQueryItem],
-        timeout: TimeInterval
-    ) async throws -> [Feature] {
-        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
-        components.queryItems = queryItems + [
-            URLQueryItem(name: "outFields", value: "id3dhp,gnisidlabel,featuretypelabel,featuretype,areasqkm"),
-            URLQueryItem(name: "returnGeometry", value: "true"),
-            URLQueryItem(name: "outSR", value: "4326"),
-            URLQueryItem(name: "f", value: "json")
-        ]
-        guard let url = components.url else { throw URLError(.badURL) }
-
-        var request = URLRequest(url: url)
-        request.timeoutInterval = timeout
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
-        }
-
-        let decoded = try JSONDecoder().decode(Response.self, from: data)
-        if let serviceError = decoded.error {
-            throw NSError(
-                domain: "FishIQ.USGSWaterbodyAPI",
-                code: serviceError.code,
-                userInfo: [NSLocalizedDescriptionKey: serviceError.message]
-            )
-        }
-        return decoded.features ?? []
-    }
-
-    /// A simple mean gives a stable pin location without adding a costly
-    /// polygon-centroid calculation to every map response.
-    static func meanCoordinate(of points: [CLLocationCoordinate2D]) -> CLLocationCoordinate2D? {
-        guard !points.isEmpty else { return nil }
-        let latitude = points.map(\.latitude).reduce(0, +) / Double(points.count)
-        let longitude = points.map(\.longitude).reduce(0, +) / Double(points.count)
-        let coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-        return CLLocationCoordinate2DIsValid(coordinate) ? coordinate : nil
-    }
-
-    // MARK: - Response
-
-    struct Feature: Decodable {
-        let attributes: Attributes
-        let geometry: Geometry?
-
-        /// The valid coordinates of the polygon's outer ring, or an empty
-        /// array when the feature has no geometry.
-        var outerBoundary: [CLLocationCoordinate2D] {
-            guard let outerRing = geometry?.rings.first else { return [] }
-            return outerRing.compactMap { point in
-                guard point.count >= 2 else { return nil }
-                let coordinate = CLLocationCoordinate2D(latitude: point[1], longitude: point[0])
-                return CLLocationCoordinate2DIsValid(coordinate) ? coordinate : nil
-            }
-        }
-    }
+    /// Many small unnamed USGS "lakes" are stormwater basins or farm ponds,
+    /// some of which no longer exist. Hide unnamed waterbodies under about
+    /// 2.5 acres unless the user asks for small lakes.
+    static let hideTinyUnnamedClause = "(gnisidlabel IS NOT NULL OR areasqkm >= 0.01)"
 
     struct Attributes: Decodable {
         let id3dhp: String?
@@ -87,17 +27,53 @@ enum USGSWaterbodyAPI {
         let areasqkm: Double?
     }
 
-    struct Geometry: Decodable {
-        let rings: [[[Double]]]
+    typealias Feature = ArcGISClient.Feature<Attributes>
+
+    /// Runs a query against the waterbody layer. Pass only the
+    /// query-specific items (where clause, geometry filter, sorting, limit).
+    static func query(
+        _ queryItems: [URLQueryItem],
+        timeout: TimeInterval
+    ) async throws -> [Feature] {
+        try await ArcGISClient.query(
+            endpoint,
+            items: queryItems + [
+                URLQueryItem(name: "outFields", value: "id3dhp,gnisidlabel,featuretypelabel,featuretype,areasqkm"),
+                URLQueryItem(name: "returnGeometry", value: "true")
+            ],
+            attributes: Attributes.self,
+            timeout: timeout
+        )
     }
 
-    private struct Response: Decodable {
-        let features: [Feature]?
-        let error: ServiceError?
+    /// Full-detail outline of one waterbody, for depth overlays and spot
+    /// recommendations (the map query simplifies outlines to the zoom level).
+    static func outline(id: String) async throws -> [[CLLocationCoordinate2D]] {
+        let escaped = id.replacingOccurrences(of: "'", with: "''")
+        let features = try await query([
+            URLQueryItem(name: "where", value: "id3dhp = '\(escaped)'"),
+            URLQueryItem(name: "maxAllowableOffset", value: "0.00001")
+        ], timeout: 30)
+        return features.first?.geometry?.polygonRings ?? []
     }
 
-    private struct ServiceError: Decodable {
-        let code: Int
-        let message: String
+    /// A point on the water, as far from shore as possible. See
+    /// `LakeGeometry.poleOfInaccessibility` for why this replaces averaging
+    /// the outline's points.
+    static func pinCoordinate(for feature: Feature) -> CLLocationCoordinate2D? {
+        guard let rings = feature.geometry?.polygonRings, !rings.isEmpty else { return nil }
+        return LakeGeometry.interiorPoint(ofRings: rings)
+    }
+}
+
+extension ArcGISClient.Feature where Attributes == USGSWaterbodyAPI.Attributes {
+    /// The main shoreline (largest ring), for drawing or previews.
+    var outerBoundary: [CLLocationCoordinate2D] {
+        let rings = geometry?.polygonRings ?? []
+        let projection = LocalProjection(around: rings)
+        return rings.max { lhs, rhs in
+            abs(LakeGeometry.signedArea(lhs.map(projection.project)))
+                < abs(LakeGeometry.signedArea(rhs.map(projection.project)))
+        } ?? []
     }
 }

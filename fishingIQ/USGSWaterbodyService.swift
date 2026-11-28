@@ -23,7 +23,7 @@ enum WaterbodyFilter: String, CaseIterable, Identifiable {
 
         switch self {
         case .all:
-            return "\(supportedLakes) AND areasqkm IS NOT NULL"
+            return "\(supportedLakes) AND areasqkm IS NOT NULL AND \(USGSWaterbodyAPI.hideTinyUnnamedClause)"
         case .large:
             return "\(supportedLakes) AND areasqkm >= 5"
         case .medium:
@@ -31,7 +31,7 @@ enum WaterbodyFilter: String, CaseIterable, Identifiable {
         case .small:
             return "\(supportedLakes) AND areasqkm >= 0 AND areasqkm < 0.1"
         case .riversAndStreams:
-            return "featuretype = 1"
+            return "featuretype = 1 AND \(USGSWaterbodyAPI.hideTinyUnnamedClause)"
         }
     }
 }
@@ -77,7 +77,7 @@ final class USGSWaterbodyService {
 
             let boundary = feature.outerBoundary
             guard boundary.count >= 3,
-                  let coordinate = USGSWaterbodyAPI.meanCoordinate(of: boundary) else { return nil }
+                  let coordinate = USGSWaterbodyAPI.pinCoordinate(for: feature) else { return nil }
 
             let trimmedName = feature.attributes.gnisidlabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 
