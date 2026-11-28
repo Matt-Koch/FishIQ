@@ -57,6 +57,17 @@ nonisolated enum USGSWaterbodyAPI {
         return features.first?.geometry?.polygonRings ?? []
     }
 
+    /// Some USGS names end in a code number ("Pewaukee Lake 27.6",
+    /// "Okauchee Lake 85"). Drop it for display.
+    static func displayName(_ raw: String?) -> String? {
+        guard var name = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        if let range = name.range(of: #"\s+\d+(\.\d+)?$"#, options: .regularExpression),
+           name[..<range.lowerBound].contains(where: \.isLetter) {
+            name.removeSubrange(range)
+        }
+        return name
+    }
+
     /// A point on the water, as far from shore as possible. See
     /// `LakeGeometry.poleOfInaccessibility` for why this replaces averaging
     /// the outline's points.

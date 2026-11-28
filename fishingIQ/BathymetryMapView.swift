@@ -111,8 +111,8 @@ struct BathymetryMapView: UIViewRepresentable {
                 ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: identifier)
             view.annotation = annotation
             view.canShowCallout = true
-            view.markerTintColor = lakeAnnotation.pin.recommendationID != nil ? .systemOrange : .systemBlue
-            view.glyphImage = UIImage(systemName: lakeAnnotation.pin.recommendationID != nil ? "mappin.and.ellipse" : "water.waves")
+            view.markerTintColor = lakeAnnotation.pin.spotNumber != nil ? .systemOrange : .systemBlue
+            view.glyphImage = UIImage(systemName: lakeAnnotation.pin.spotNumber != nil ? "mappin.and.ellipse" : "water.waves")
             return view
         }
 

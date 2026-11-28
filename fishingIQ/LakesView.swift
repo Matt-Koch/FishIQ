@@ -26,10 +26,9 @@ struct LakesView: View {
 
     private let waterbodyService = USGSWaterbodyService()
 
-    // MARK: - Recommendations
+    // MARK: - Selected Lake
 
-    @State private var recommendations: [FishingRecommendation] = []
-    @State private var selectedRecommendationID: Int?
+    @StateObject private var lakeCard = LakeCardModel()
     @State private var waterbodyToLog: LakeCatchDestination?
 
     // MARK: - Map Style
@@ -58,7 +57,7 @@ struct LakesView: View {
                 id: "search-\(result.id.uuidString)",
                 name: result.name,
                 coordinate: result.coordinate,
-                recommendationID: nil,
+                spotNumber: nil,
                 waterbodyID: nil
             )
         }
@@ -68,22 +67,22 @@ struct LakesView: View {
                 id: "usgs-\(waterbody.id)",
                 name: waterbody.name,
                 coordinate: waterbody.coordinate,
-                recommendationID: nil,
+                spotNumber: nil,
                 waterbodyID: waterbody.id
             )
         }
 
-        let recommendationPins = recommendations.map { recommendation in
+        let spotPins = (lakeCard.recommendation?.spots ?? []).map { spot in
             LakeMapPin(
-                id: "recommendation-\(recommendation.id)",
-                name: recommendation.title,
-                coordinate: recommendation.coordinate,
-                recommendationID: recommendation.id,
+                id: "spot-\(lakeCard.spotGeneration)-\(spot.id)",
+                name: spot.title,
+                coordinate: spot.coordinate,
+                spotNumber: spot.id,
                 waterbodyID: nil
             )
         }
 
-        return searchPins + waterbodyPins + recommendationPins
+        return searchPins + waterbodyPins + spotPins
     }
 
     // MARK: - Main View
@@ -96,6 +95,7 @@ struct LakesView: View {
                 region: $region,
                 annotations: mapPins,
                 style: selectedMapStyle,
+                overlay: lakeCard.overlay,
                 onSelect: handleMapPinSelection
             )
             .ignoresSafeArea()
@@ -267,7 +267,32 @@ struct LakesView: View {
 
                 // MARK: Expandable Bottom Panel
 
-                if isFilterPanelExpanded {
+                if lakeCard.lake != nil {
+                    LakeCardView(
+                        model: lakeCard,
+                        onSelectSpot: { spot in
+                            withAnimation {
+                                region = MKCoordinateRegion(
+                                    center: spot.coordinate,
+                                    span: MKCoordinateSpan(
+                                        latitudeDelta: max(0.01, region.span.latitudeDelta * 0.6),
+                                        longitudeDelta: max(0.01, region.span.longitudeDelta * 0.6)
+                                    )
+                                )
+                            }
+                        },
+                        onLogCatch: {
+                            if let lake = lakeCard.lake {
+                                waterbodyToLog = LakeCatchDestination(
+                                    id: lake.id,
+                                    name: lake.name,
+                                    coordinate: lake.coordinate
+                                )
+                            }
+                        }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if isFilterPanelExpanded {
 
                     VStack(alignment: .leading, spacing: 7) {
 
@@ -342,89 +367,6 @@ struct LakesView: View {
                                 .foregroundStyle(.red)
                         }
 
-                        Divider()
-
-                        // Recommendations
-
-                        HStack {
-
-                            Text("FISHING RECOMMENDATIONS")
-                                .font(.system(size: 10, weight: .bold))
-                                .tracking(1)
-                                .foregroundStyle(Color.fishMuted)
-
-                            Spacer()
-
-                            Text("\(recommendations.count)")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Color.fishMuted)
-                        }
-
-                        if recommendations.isEmpty {
-
-                            Text("No recommendations available yet.")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Color.fishMuted)
-                                .lineLimit(1)
-
-                        } else {
-
-                            ScrollView(.horizontal, showsIndicators: false) {
-
-                                HStack(spacing: 10) {
-
-                                    ForEach(recommendations) { recommendation in
-
-                                        Button {
-                                            selectRecommendation(recommendation)
-                                        } label: {
-
-                                            VStack(alignment: .leading, spacing: 7) {
-
-                                                HStack {
-
-                                                    Text(recommendation.species.uppercased())
-                                                        .font(.caption)
-                                                        .fontWeight(.bold)
-                                                        .foregroundStyle(Color.fishGreen)
-
-                                                    Spacer()
-
-                                                    Text(recommendation.confidence)
-                                                        .font(.caption2)
-                                                        .foregroundStyle(Color.fishMuted)
-                                                }
-
-                                                Text(recommendation.title)
-                                                    .font(.headline)
-                                                    .foregroundStyle(Color.fishText)
-
-                                                Text(recommendation.description)
-                                                    .font(.subheadline)
-                                                    .foregroundStyle(Color.fishMuted)
-                                                    .multilineTextAlignment(.leading)
-                                                    .lineLimit(3)
-
-                                                Divider()
-
-                                                Text("Technique: \(recommendation.technique)")
-                                                    .font(.caption)
-                                                    .foregroundStyle(Color.fishText)
-
-                                                Text("Depth: \(recommendation.depthRange)")
-                                                    .font(.caption)
-                                                    .foregroundStyle(Color.fishText)
-                                            }
-                                            .padding()
-                                            .frame(width: 270, alignment: .leading)
-                                            .background(Color.fishCard)
-                                            .clipShape(RoundedRectangle(cornerRadius: 14))
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                        }
                     }
                     .padding(.horizontal, 11)
                     .padding(.vertical, 9)
@@ -460,7 +402,7 @@ struct LakesView: View {
                             searchResults = []
                             showingResults = false
                             searchText = ""
-                            selectedRecommendationID = nil
+                            lakeCard.close()
                         }
 
                     } label: {
@@ -505,6 +447,8 @@ struct LakesView: View {
                     Spacer()
                 }
                 .padding(.trailing, 2)
+                .opacity(lakeCard.lake == nil ? 1 : 0)
+                .allowsHitTesting(lakeCard.lake == nil)
             }
         }
         .preferredColorScheme(Color.fishColorScheme)
@@ -557,6 +501,10 @@ struct LakesView: View {
             )
         }
 
+        .onChange(of: lakeCard.spotGeneration) { _, _ in
+            fitMapToSpots()
+        }
+
         .onChange(of: selectedWaterbodyFilter) { _, newFilter in
             scheduleWaterbodyLoad(
                 for: region,
@@ -573,29 +521,55 @@ struct LakesView: View {
 
     private func handleMapPinSelection(_ pin: LakeMapPin) {
 
-        if let id = pin.recommendationID,
-           let recommendation = recommendations.first(
-                where: { $0.id == id }
-           ) {
+        if let number = pin.spotNumber {
+            lakeCard.selectedSpotID = number
+            return
+        }
 
-            selectRecommendation(recommendation)
+        guard let waterbodyID = pin.waterbodyID else { return }
 
-        } else if let waterbodyID = pin.waterbodyID {
+        withAnimation {
+            region = MKCoordinateRegion(
+                center: pin.coordinate,
+                span: MKCoordinateSpan(latitudeDelta: 0.04, longitudeDelta: 0.04)
+            )
+            isFilterPanelExpanded = false
+        }
 
-            withAnimation {
-                region = MKCoordinateRegion(
-                    center: pin.coordinate,
-                    span: MKCoordinateSpan(
-                        latitudeDelta: 0.04,
-                        longitudeDelta: 0.04
-                    )
-                )
-            }
-
-            waterbodyToLog = LakeCatchDestination(
+        let waterbody = usgsWaterbodies.first { $0.id == waterbodyID }
+        lakeCard.open(
+            LakeCardModel.Lake(
                 id: waterbodyID,
                 name: pin.name,
-                coordinate: pin.coordinate
+                coordinate: pin.coordinate,
+                areaSquareKilometers: waterbody?.areaSquareKilometers,
+                basemapShowsWater: pin.basemapShowsWater
+            ),
+            fitMap: { lakeRegion in
+                withAnimation { region = lakeRegion }
+            }
+        )
+    }
+
+    /// Frames the recommended spots in the top part of the map, above the
+    /// lake card that covers the bottom of the screen.
+    private func fitMapToSpots() {
+        let spots = lakeCard.recommendation?.spots ?? []
+        guard let minLat = spots.map(\.coordinate.latitude).min(),
+              let maxLat = spots.map(\.coordinate.latitude).max(),
+              let minLon = spots.map(\.coordinate.longitude).min(),
+              let maxLon = spots.map(\.coordinate.longitude).max() else { return }
+        // The card covers roughly the bottom half of the screen, so the spots
+        // get the top 40% of the map: triple the height, shifted down.
+        let latitudeDelta = max(0.015, (maxLat - minLat) * 3.4)
+        let longitudeDelta = max(0.015, (maxLon - minLon) * 1.5)
+        withAnimation {
+            region = MKCoordinateRegion(
+                center: CLLocationCoordinate2D(
+                    latitude: (minLat + maxLat) / 2 - latitudeDelta * 0.3,
+                    longitude: (minLon + maxLon) / 2
+                ),
+                span: MKCoordinateSpan(latitudeDelta: latitudeDelta, longitudeDelta: longitudeDelta)
             )
         }
     }
@@ -816,31 +790,9 @@ struct LakesView: View {
             )
 
             showingResults = false
-            selectedRecommendationID = nil
         }
 
         searchText = result.name
-    }
-
-    // MARK: - Select Recommendation
-
-    private func selectRecommendation(
-        _ recommendation: FishingRecommendation
-    ) {
-
-        withAnimation {
-
-            region = MKCoordinateRegion(
-                center: recommendation.coordinate,
-                span: MKCoordinateSpan(
-                    latitudeDelta: 0.015,
-                    longitudeDelta: 0.015
-                )
-            )
-
-            selectedRecommendationID = recommendation.id
-            showingResults = false
-        }
     }
 }
 
@@ -860,8 +812,12 @@ struct LakeMapPin: Identifiable {
     let id: String
     let name: String
     let coordinate: CLLocationCoordinate2D
-    let recommendationID: Int?
+    /// Set for recommended fishing spots (shown as a numbered pin).
+    let spotNumber: Int?
     let waterbodyID: String?
+    /// Whether the basemap also shows water at this lake pin. USGS lists
+    /// some ponds that are dry or gone; nil when the map couldn't check.
+    var basemapShowsWater: Bool? = nil
 }
 
 // MARK: - Catch Destination

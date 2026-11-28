@@ -265,7 +265,7 @@ nonisolated enum SpotRecommender {
             )
         }
 
-        notices.insert("No depth data for this lake. These spots come from the lake's shape, the season and today's weather, so check depth on the water.", at: 0)
+        notices.insert("Based on the lake's shape, season and weather, not depth readings. Check the depth on the water.", at: 0)
         let spots = shoreSpots(context: context)
         guard !spots.isEmpty else { return nil }
         return SpotRecommendation(

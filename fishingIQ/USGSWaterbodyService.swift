@@ -2,7 +2,7 @@ import Foundation
 import CoreLocation
 import MapKit
 
-enum WaterbodyFilter: String, CaseIterable, Identifiable {
+nonisolated enum WaterbodyFilter: String, CaseIterable, Identifiable {
     case all, large, medium, small, riversAndStreams
 
     var id: String { rawValue }
@@ -36,7 +36,7 @@ enum WaterbodyFilter: String, CaseIterable, Identifiable {
     }
 }
 
-struct USGSWaterbody: Identifiable {
+nonisolated struct USGSWaterbody: Identifiable {
     let id: String
     let name: String
     let type: String
@@ -45,8 +45,8 @@ struct USGSWaterbody: Identifiable {
     let boundary: [CLLocationCoordinate2D]
 }
 
-final class USGSWaterbodyService {
-    func fetchWaterbodies(
+nonisolated final class USGSWaterbodyService {
+    @concurrent func fetchWaterbodies(
         in region: MKCoordinateRegion,
         filter: WaterbodyFilter = .all
     ) async throws -> [USGSWaterbody] {
@@ -79,11 +79,9 @@ final class USGSWaterbodyService {
             guard boundary.count >= 3,
                   let coordinate = USGSWaterbodyAPI.pinCoordinate(for: feature) else { return nil }
 
-            let trimmedName = feature.attributes.gnisidlabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
             return USGSWaterbody(
                 id: id,
-                name: trimmedName.isEmpty ? "Unnamed waterbody" : feature.attributes.gnisidlabel!,
+                name: USGSWaterbodyAPI.displayName(feature.attributes.gnisidlabel) ?? "Unnamed waterbody",
                 type: feature.attributes.featuretypelabel ?? "Waterbody",
                 coordinate: coordinate,
                 areaSquareKilometers: feature.attributes.areasqkm,

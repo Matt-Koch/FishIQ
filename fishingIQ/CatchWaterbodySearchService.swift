@@ -1,7 +1,7 @@
 import Foundation
 import CoreLocation
 
-struct CatchWaterbodySuggestion: Identifiable, Hashable {
+nonisolated struct CatchWaterbodySuggestion: Identifiable, Hashable {
     let id: String
     let name: String
     let kind: String
@@ -19,11 +19,11 @@ struct CatchWaterbodySuggestion: Identifiable, Hashable {
 }
 
 /// Searches the same nationwide USGS 3DHP waterbody layer used by FishIQ's Lakes map.
-enum CatchWaterbodySearchService {
+nonisolated enum CatchWaterbodySearchService {
     // Type 3 is Lake and type 1 is River; see USGSWaterbodyAPI for the Great Lakes rule.
     private static let supportedTypes = "(featuretype = 3 OR featuretype = 1 OR \(USGSWaterbodyAPI.greatLakesClause))"
 
-    static func search(
+    @concurrent static func search(
         named query: String,
         near location: CLLocation?
     ) async throws -> [CatchWaterbodySuggestion] {
@@ -33,7 +33,7 @@ enum CatchWaterbodySearchService {
         return sort(features, near: location)
     }
 
-    static func nearby(to location: CLLocation) async throws -> [CatchWaterbodySuggestion] {
+    @concurrent static func nearby(to location: CLLocation) async throws -> [CatchWaterbodySuggestion] {
         // Results are sorted by name, and unnamed waterbodies sort first. Without
         // this filter the first 100 results were all unnamed ponds, which the
         // suggestion list drops, so nearby suggestions were always empty.
@@ -94,8 +94,7 @@ enum CatchWaterbodySearchService {
         return features.compactMap { feature in
             guard
                 let id = feature.attributes.id3dhp,
-                let name = feature.attributes.gnisidlabel,
-                !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                let name = USGSWaterbodyAPI.displayName(feature.attributes.gnisidlabel),
                 let coordinate = USGSWaterbodyAPI.pinCoordinate(for: feature)
             else { return nil }
 
