@@ -387,6 +387,12 @@ nonisolated enum SpotRecommender {
                 }
                 parts.append((weights.flatEdge * flatEdge, "Flat edge", "Edge of a \(Int(contour.depth)) ft flat"))
                 parts.append((context.windWeight * wind, "Windblown break", "On the windblown side of the lake"))
+                if let deepest = depths.last, contour.depth >= deepest * 0.9 {
+                    parts.append((0.25, "Deep basin", "Edge of the deepest water in the lake, about \(Int(contour.depth)) ft"))
+                }
+                // Baseline, so a lake still gets spots when none of the
+                // preferred structure exists at the target depth.
+                parts.append((0.06, "Target depth", "On the \(Int(contour.depth)) ft line, inside the target range"))
 
                 let score = parts.map(\.score).reduce(0, +)
                 let ranked = parts.filter { $0.score > 0.05 }.sorted { $0.score > $1.score }
@@ -453,7 +459,14 @@ nonisolated enum SpotRecommender {
                 let bayScore = isIsland ? 0 : min(1, max(0, broadTurn) / 120)
 
                 let width = rayDistanceToShore(from: sample + inward * 2, direction: inward, lake: lake) ?? typicalHalfWidth * 2
-                let narrowsScore = max(0, min(1, 1 - width / (typicalHalfWidth * 1.4)))
+                // Too tight to fish from a boat (canals, ditches, cove tips).
+                guard width >= 50 else { continue }
+                // A narrows is a pinch between two larger areas of water: the
+                // shoreline runs fairly straight along it. The tip of a dead-end
+                // cove is also narrow but curves sharply, so it doesn't count.
+                let narrowsScore = abs(broadTurn) < 45
+                    ? max(0, min(1, 1 - width / (typicalHalfWidth * 1.4)))
+                    : 0
                 let wind = context.windExposure(sample)
 
                 var parts: [(score: Double, title: String, reason: String)] = []
@@ -466,16 +479,20 @@ nonisolated enum SpotRecommender {
                 parts.append((weights.bay * bayScore, "Bay", "Back of a bay, which warms and greens up first"))
                 parts.append((max(weights.narrows, 0.3) * narrowsScore, "Narrows", "Narrows between two shorelines, where fish funnel through"))
                 parts.append((context.windWeight * wind, "Windblown shore", "On the windblown shore"))
+                // A small baseline, so even a plain round lake on a calm day
+                // gets shoreline spots; real features still outrank it.
+                parts.append((0.06, "Shoreline edge", "Edge of the shoreline drop-off"))
 
                 let score = parts.map(\.score).reduce(0, +)
                 let ranked = parts.filter { $0.score > 0.05 }.sorted { $0.score > $1.score }
                 guard let top = ranked.first else { continue }
 
-                // Move the spot off the bank into the water.
-                let reach = min(offset, width * 0.4)
+                // Move the spot off the bank into the water, and skip it if it
+                // still ends up hugging the shore.
+                let reach = min(offset, width * 0.45)
                 var spot = sample + inward * reach
                 if !lake.contains(spot) { spot = sample + inward * (reach / 2) }
-                guard lake.contains(spot) else { continue }
+                guard lake.contains(spot), lake.distanceToShore(spot) >= 15 else { continue }
 
                 let side = compassName((sample - context.center).bearingDegrees)
                 let reason = ranked.prefix(2).map(\.reason).joined(separator: "; ") + " (\(side) side)"
