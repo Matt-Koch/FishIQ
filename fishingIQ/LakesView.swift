@@ -48,6 +48,33 @@ struct LakesView: View {
         )
     )
 
+    // MARK: - Framing Spots
+
+    /// Screen positions (global coordinates) used to frame recommended
+    /// spots in the gap between the top controls and the lake card.
+    @State private var mapFrame: CGRect = .zero
+    @State private var topControlsBottom: CGFloat = 0
+    @State private var lakeCardTop: CGFloat = 0
+    @State private var spotFitRequest: MapFitRequest?
+
+    private func requestSpotFit() async {
+        // Let the card finish growing to show the spots before measuring it.
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        guard let spots = lakeCard.recommendation?.spots, !spots.isEmpty,
+              mapFrame.height > 0, lakeCardTop > topControlsBottom else { return }
+        let margin: CGFloat = 24
+        spotFitRequest = MapFitRequest(
+            id: lakeCard.spotGeneration,
+            coordinates: spots.map(\.coordinate),
+            padding: UIEdgeInsets(
+                top: max(0, topControlsBottom - mapFrame.minY) + margin,
+                left: margin,
+                bottom: max(0, mapFrame.maxY - lakeCardTop) + margin,
+                right: margin
+            )
+        )
+    }
+
     // MARK: - Map Pins
 
     private var mapPins: [LakeMapPin] {
@@ -96,9 +123,11 @@ struct LakesView: View {
                 annotations: mapPins,
                 style: selectedMapStyle,
                 overlay: lakeCard.overlay,
+                fitRequest: spotFitRequest,
                 onSelect: handleMapPinSelection
             )
             .ignoresSafeArea()
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { mapFrame = $0 }
 
             VStack(spacing: 10) {
 
@@ -206,6 +235,7 @@ struct LakesView: View {
                     .clipShape(Capsule())
                     .shadow(radius: 4)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { topControlsBottom = $0 }
 
                 // MARK: Search Results
 
@@ -291,6 +321,7 @@ struct LakesView: View {
                             }
                         }
                     )
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { lakeCardTop = $0 }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if isFilterPanelExpanded {
 
@@ -501,8 +532,8 @@ struct LakesView: View {
             )
         }
 
-        .onChange(of: lakeCard.spotGeneration) { _, _ in
-            fitMapToSpots()
+        .task(id: lakeCard.spotGeneration) {
+            await requestSpotFit()
         }
 
         .onChange(of: selectedWaterbodyFilter) { _, newFilter in
@@ -549,29 +580,6 @@ struct LakesView: View {
                 withAnimation { region = lakeRegion }
             }
         )
-    }
-
-    /// Frames the recommended spots in the top part of the map, above the
-    /// lake card that covers the bottom of the screen.
-    private func fitMapToSpots() {
-        let spots = lakeCard.recommendation?.spots ?? []
-        guard let minLat = spots.map(\.coordinate.latitude).min(),
-              let maxLat = spots.map(\.coordinate.latitude).max(),
-              let minLon = spots.map(\.coordinate.longitude).min(),
-              let maxLon = spots.map(\.coordinate.longitude).max() else { return }
-        // The card covers roughly the bottom half of the screen, so the spots
-        // get the top 40% of the map: triple the height, shifted down.
-        let latitudeDelta = max(0.015, (maxLat - minLat) * 3.4)
-        let longitudeDelta = max(0.015, (maxLon - minLon) * 1.5)
-        withAnimation {
-            region = MKCoordinateRegion(
-                center: CLLocationCoordinate2D(
-                    latitude: (minLat + maxLat) / 2 - latitudeDelta * 0.3,
-                    longitude: (minLon + maxLon) / 2
-                ),
-                span: MKCoordinateSpan(latitudeDelta: latitudeDelta, longitudeDelta: longitudeDelta)
-            )
-        }
     }
 
     // MARK: - Automatic Loading

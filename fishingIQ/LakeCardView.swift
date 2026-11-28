@@ -38,6 +38,9 @@ final class LakeCardModel: ObservableObject {
 
     private var outline: [[CLLocationCoordinate2D]] = []
     private var loadTask: Task<Void, Never>?
+    private var fitMap: ((MKCoordinateRegion) -> Void)?
+    /// True when the depth lookup failed (as opposed to finding no data).
+    @Published private(set) var depthLookupFailed = false
 
     var overlay: DepthOverlay {
         guard showDepth, let lake, let depthInfo else { return .none }
@@ -51,6 +54,8 @@ final class LakeCardModel: ObservableObject {
         }
     }
 
+    var hasOutline: Bool { !outline.isEmpty }
+
     var season: Season {
         Season(date: Date(), latitude: lake?.coordinate.latitude ?? 45)
     }
@@ -59,28 +64,43 @@ final class LakeCardModel: ObservableObject {
     /// `fitMap` with a region that frames it), then its depth data.
     func open(_ lake: Lake, fitMap: @escaping (MKCoordinateRegion) -> Void) {
         guard lake != self.lake else { return }
+        self.fitMap = fitMap
+        outline = []
+        load(lake)
+    }
+
+    func retryDepth() {
+        guard let lake else { return }
+        load(lake)
+    }
+
+    private func load(_ lake: Lake) {
         loadTask?.cancel()
         self.lake = lake
+        depthLookupFailed = false
         depthInfo = nil
         recommendation = nil
         selectedSpotID = nil
         errorMessage = nil
-        outline = []
         isLoadingDepth = true
 
         loadTask = Task {
             do {
-                let rings = try await USGSWaterbodyAPI.outline(id: lake.id)
-                guard !Task.isCancelled else { return }
-                outline = rings
-                if let region = Self.region(framing: rings) { fitMap(region) }
+                if outline.isEmpty {
+                    let rings = try await USGSWaterbodyAPI.outline(id: lake.id)
+                    guard !Task.isCancelled else { return }
+                    outline = rings
+                    if let region = Self.region(framing: rings) { fitMap?(region) }
+                }
+                let rings = outline
 
                 let info = try await LakeDepthService.shared.depthInfo(lakeID: lake.id, rings: rings)
                 guard !Task.isCancelled else { return }
                 depthInfo = info
             } catch {
                 guard !Task.isCancelled else { return }
-                depthInfo = LakeDepthInfo.none
+                depthInfo = nil
+                depthLookupFailed = true
                 errorMessage = "Couldn't load this lake's depth data. Check your connection and try again."
             }
             isLoadingDepth = false
@@ -234,6 +254,16 @@ struct LakeCardView: View {
                 Text("Checking for depth data…")
                     .font(.caption)
                     .foregroundStyle(Color.fishMuted)
+            } else if model.depthLookupFailed {
+                Image(systemName: "wifi.exclamationmark")
+                    .foregroundStyle(Color.fishMuted)
+                Text("Depth data unavailable")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.fishText)
+                Spacer()
+                Button("Retry") { model.retryDepth() }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.fishGreen)
             } else if let info = model.depthInfo {
                 Image(systemName: info.source == .none ? "water.waves.slash" : "water.waves")
                     .foregroundStyle(info.source == .none ? Color.fishMuted : Color.fishGreen)
@@ -296,8 +326,8 @@ struct LakeCardView: View {
                 .background(Color.fishGreen, in: Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(model.isFindingSpots || model.isLoadingDepth)
-            .opacity(model.isLoadingDepth ? 0.5 : 1)
+            .disabled(model.isFindingSpots || model.isLoadingDepth || !model.hasOutline)
+            .opacity(model.isLoadingDepth || !model.hasOutline ? 0.5 : 1)
 
             Spacer(minLength: 0)
         }

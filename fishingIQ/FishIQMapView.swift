@@ -23,12 +23,23 @@ enum DepthOverlay: Equatable {
     static func == (lhs: DepthOverlay, rhs: DepthOverlay) -> Bool { lhs.id == rhs.id }
 }
 
+/// Asks the map to frame a set of points inside `padding`, in points from
+/// the map view's edges, leaving room for controls drawn over the map.
+struct MapFitRequest: Equatable {
+    let id: Int
+    let coordinates: [CLLocationCoordinate2D]
+    let padding: UIEdgeInsets
+
+    static func == (lhs: MapFitRequest, rhs: MapFitRequest) -> Bool { lhs.id == rhs.id }
+}
+
 struct FishIQMapView: UIViewRepresentable {
     @Binding var region: MKCoordinateRegion
 
     let annotations: [LakeMapPin]
     let style: MapTilerConfig.Style
     var overlay: DepthOverlay = .none
+    var fitRequest: MapFitRequest?
     var onSelect: ((LakeMapPin) -> Void)?
 
     func makeCoordinator() -> Coordinator {
@@ -73,7 +84,25 @@ struct FishIQMapView: UIViewRepresentable {
             context.coordinator.apply(overlay, to: loadedStyle)
         }
 
-        if context.coordinator.hasAppliedInitialRegion,
+        if let fitRequest,
+           fitRequest.id != context.coordinator.lastFitRequestID,
+           context.coordinator.hasAppliedInitialRegion,
+           let bounds = Self.bounds(around: fitRequest.coordinates) {
+            context.coordinator.lastFitRequestID = fitRequest.id
+            let padding = fitRequest.padding
+            // While the camera animates, the region binding still holds the
+            // old area; without this flag the next SwiftUI update would see
+            // the difference and snap the map back, cancelling the fit.
+            context.coordinator.isFittingCamera = true
+            // The lake's name bubble would sit on top of the spots.
+            for annotation in mapView.selectedAnnotations {
+                mapView.deselectAnnotation(annotation, animated: false)
+            }
+            mapView.setVisibleCoordinateBounds(bounds, edgePadding: padding, animated: true) { [weak coordinator = context.coordinator] in
+                coordinator?.isFittingCamera = false
+            }
+        } else if context.coordinator.hasAppliedInitialRegion,
+           !context.coordinator.isFittingCamera,
            Self.regionNeedsUpdate(mapView, target: region) {
             mapView.setCenter(
                 region.center,
@@ -142,6 +171,17 @@ struct FishIQMapView: UIViewRepresentable {
         }
     }
 
+    private static func bounds(around coordinates: [CLLocationCoordinate2D]) -> MLNCoordinateBounds? {
+        guard let minLat = coordinates.map(\.latitude).min(), let maxLat = coordinates.map(\.latitude).max(),
+              let minLon = coordinates.map(\.longitude).min(), let maxLon = coordinates.map(\.longitude).max() else { return nil }
+        // Keep a sensible minimum size so a single spot isn't zoomed to the max.
+        let pad = 0.004
+        return MLNCoordinateBounds(
+            sw: CLLocationCoordinate2D(latitude: minLat - pad, longitude: minLon - pad),
+            ne: CLLocationCoordinate2D(latitude: maxLat + pad, longitude: maxLon + pad)
+        )
+    }
+
     private static func zoomLevel(
         for region: MKCoordinateRegion,
         mapWidth: CGFloat
@@ -175,6 +215,8 @@ struct FishIQMapView: UIViewRepresentable {
         var annotationIDs: [ObjectIdentifier: String] = [:]
         var pinsByID: [String: LakeMapPin] = [:]
         var appliedOverlay: DepthOverlay?
+        var lastFitRequestID: Int?
+        var isFittingCamera = false
         /// Lake pins where the basemap shows no water (see checkBasemapWater).
         var pinsWithoutBasemapWater: Set<String> = []
         /// Lake pins confirmed to have basemap water under them.
