@@ -7,7 +7,7 @@ import CoreLocation
 /// A point in meters on a flat local projection centered near a lake.
 /// Lakes are small enough that an equirectangular projection is accurate
 /// to well under a meter, which keeps distance and angle math simple.
-struct PlanarPoint: Equatable {
+nonisolated struct PlanarPoint: Equatable {
     var x: Double
     var y: Double
 
@@ -34,7 +34,7 @@ struct PlanarPoint: Equatable {
     }
 }
 
-struct LocalProjection {
+nonisolated struct LocalProjection {
     let origin: CLLocationCoordinate2D
     private let metersPerDegreeLatitude = 110_540.0
     private let metersPerDegreeLongitude: Double
@@ -67,7 +67,7 @@ struct LocalProjection {
 }
 
 /// A lake (or river) surface: one outer shoreline plus any islands.
-struct WaterPolygon {
+nonisolated struct WaterPolygon {
     /// Outer shoreline, not closed (first point is not repeated at the end).
     let shore: [PlanarPoint]
     /// Island shorelines inside the lake (land).
@@ -93,7 +93,7 @@ struct WaterPolygon {
     var perimeter: Double { LakeGeometry.length(of: shore, closed: true) }
 }
 
-enum LakeGeometry {
+nonisolated enum LakeGeometry {
 
     // MARK: - Building a water polygon from ArcGIS rings
 
@@ -338,7 +338,7 @@ enum LakeGeometry {
 }
 
 /// Minimal binary max-heap used by the pole-of-inaccessibility search.
-struct MaxHeap<Element> {
+nonisolated struct MaxHeap<Element> {
     private var items: [Element] = []
     private let isLower: (Element, Element) -> Bool
 

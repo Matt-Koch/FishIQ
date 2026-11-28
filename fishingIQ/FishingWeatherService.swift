@@ -67,6 +67,11 @@ struct FishingWeather {
     let condition: String
     let precipitationChance: Double
     let pressureHPa: Double
+    /// Direction the wind is blowing FROM, in compass degrees (0 = north).
+    let windFromDegrees: Double
+    let cloudCoverPercent: Double
+    /// Pressure now minus pressure three hours ago, when available.
+    let pressureTrend3hHPa: Double?
     let hourly: [HourlyWeatherPoint]
     let dailyForecast: [DailyForecastPoint]
 
@@ -97,6 +102,8 @@ struct OpenMeteoResponse: Decodable {
         let pressure_msl: Double
         let precipitation: Double
         let rain: Double
+        let wind_direction_10m: Double
+        let cloud_cover: Double
     }
 
     struct HourlyWeather: Decodable {
@@ -122,10 +129,7 @@ struct FishingWeatherService {
         let latitude = location.coordinate.latitude
         let longitude = location.coordinate.longitude
 
-        print("FishIQ Latitude: \(latitude)")
-        print("FishIQ Longitude: \(longitude)")
-
-        let urlString = "https://api.open-meteo.com/v1/forecast?latitude=\(latitude)&longitude=\(longitude)&current=temperature_2m,wind_speed_10m,weather_code,pressure_msl,precipitation,rain&hourly=temperature_2m,wind_speed_10m,precipitation_probability,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7"
+        let urlString = "https://api.open-meteo.com/v1/forecast?latitude=\(latitude)&longitude=\(longitude)&current=temperature_2m,wind_speed_10m,wind_direction_10m,cloud_cover,weather_code,pressure_msl,precipitation,rain&hourly=temperature_2m,wind_speed_10m,precipitation_probability,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=7&past_days=1"
 
         guard let url = URL(string: urlString) else {
             throw URLError(.badURL)
@@ -159,8 +163,11 @@ struct FishingWeatherService {
             )
         }
 
+        // past_days=1 (needed for the pressure trend) adds yesterday to the
+        // daily list; the seven-day outlook starts today.
         let dailyForecast = response.daily.time.indices.compactMap { index -> DailyForecastPoint? in
-            guard index < response.daily.weather_code.count,
+            guard response.daily.time[index] >= currentDate,
+                  index < response.daily.weather_code.count,
                   index < response.daily.temperature_2m_max.count,
                   index < response.daily.temperature_2m_min.count,
                   index < response.daily.precipitation_probability_max.count,
@@ -186,6 +193,15 @@ struct FishingWeatherService {
             condition = "Raining"
         }
 
+        // Hourly times are "yyyy-MM-ddTHH:00" in local time; find the current
+        // hour and the hour three hours earlier in the full hourly list.
+        var pressureTrend: Double?
+        if let nowIndex = response.hourly.time.firstIndex(where: { $0.hasPrefix(currentHour) }),
+           nowIndex >= 3,
+           nowIndex < response.hourly.pressure_msl.count {
+            pressureTrend = current.pressure_msl - response.hourly.pressure_msl[nowIndex - 3]
+        }
+
         return FishingWeather(
             latitude: latitude,
             temperatureF: current.temperature_2m,
@@ -193,6 +209,9 @@ struct FishingWeatherService {
             condition: condition,
             precipitationChance: precipitation,
             pressureHPa: current.pressure_msl,
+            windFromDegrees: current.wind_direction_10m,
+            cloudCoverPercent: current.cloud_cover,
+            pressureTrend3hHPa: pressureTrend,
             hourly: points,
             dailyForecast: dailyForecast
         )

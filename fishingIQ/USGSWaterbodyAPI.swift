@@ -4,7 +4,7 @@ import CoreLocation
 /// Shared access to the nationwide USGS 3D Hydrography Program (3DHP)
 /// waterbody layer. Used by the Lakes map (`USGSWaterbodyService`), the
 /// catch-log lake search (`CatchWaterbodySearchService`) and the lake card.
-enum USGSWaterbodyAPI {
+nonisolated enum USGSWaterbodyAPI {
     static let endpoint = URL(
         string: "https://3dhp.nationalmap.gov/arcgis/rest/services/usgs_3dhp_all/MapServer/60/query"
     )!
@@ -66,7 +66,7 @@ enum USGSWaterbodyAPI {
     }
 }
 
-extension ArcGISClient.Feature where Attributes == USGSWaterbodyAPI.Attributes {
+nonisolated extension ArcGISClient.Feature where Attributes == USGSWaterbodyAPI.Attributes {
     /// The main shoreline (largest ring), for drawing or previews.
     var outerBoundary: [CLLocationCoordinate2D] {
         let rings = geometry?.polygonRings ?? []

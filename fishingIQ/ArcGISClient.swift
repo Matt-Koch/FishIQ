@@ -3,7 +3,7 @@ import CoreLocation
 
 /// Small client for ArcGIS REST "query" endpoints, shared by the USGS
 /// waterbody layer and the state lake-depth contour layers.
-enum ArcGISClient {
+nonisolated enum ArcGISClient {
 
     struct Feature<Attributes: Decodable>: Decodable {
         let attributes: Attributes

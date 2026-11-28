@@ -356,23 +356,7 @@ struct ForecastView: View {
 
     // MARK: Seasonal Fishing Conditions
     private var currentSeason: String {
-        let month = Calendar.current.component(.month, from: Date())
-        let isNorthernHemisphere = (weather?.latitude ?? 45) >= 0
-
-        let northernSeason: String
-        switch month {
-        case 3...5: northernSeason = "SPRING"
-        case 6...8: northernSeason = "SUMMER"
-        case 9...11: northernSeason = "FALL"
-        default: northernSeason = "WINTER"
-        }
-        if isNorthernHemisphere { return northernSeason }
-        switch northernSeason {
-        case "SPRING": return "FALL"
-        case "SUMMER": return "WINTER"
-        case "FALL": return "SPRING"
-        default: return "SUMMER"
-        }
+        Season(date: Date(), latitude: weather?.latitude ?? 45).label
     }
 
     private var seasonalAdviceText: String {
